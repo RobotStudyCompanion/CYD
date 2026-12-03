@@ -2,6 +2,7 @@
 // LEDC, light sensor, touch, eye library and GUIslice element pool.
 #pragma once
 #include <stdint.h>
+#include <map>
 #include <string>
 #include <vector>
 #include "GUIslice.h"
@@ -24,6 +25,7 @@ namespace desk {
     bool     nvsHas(const std::string &key);
     std::string nvsGet(const std::string &key);
     int      nvsWrites();                              // number of put* calls
+    std::map<std::string, std::string> nvsAll();       // everything saved
 
     // Hardware
     uint32_t pwmDuty();                                // last ledcWrite duty (0-255)
@@ -34,6 +36,8 @@ namespace desk {
 
     // Eye library
     std::string eyesEmotion();                         // last named setEmotion, or "CUSTOM"
+    std::string eyesShape();                           // last eye numbers, "left right"; "" after a named one
+    int      eyesBuilds();                             // how many times the eyes were built
     int      eyesBlinkNow();
     int      eyesRenders();
     int      eyesLookX();

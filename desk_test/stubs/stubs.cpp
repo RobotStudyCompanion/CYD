@@ -74,6 +74,7 @@ void desk::nvsSet(const std::string &k, const std::string &v) { g_nvs[k] = v; }
 bool desk::nvsHas(const std::string &k) { return g_nvs.count(k) > 0; }
 std::string desk::nvsGet(const std::string &k) { auto it = g_nvs.find(k); return it == g_nvs.end() ? "" : it->second; }
 int desk::nvsWrites() { return g_nvsWrites; }
+std::map<std::string, std::string> desk::nvsAll() { return g_nvs; }
 
 // ---------------- GPIO, ADC, LEDC, ESP ----------------
 static uint32_t g_duty = 0;
@@ -96,10 +97,16 @@ void TFT_eSPI::fillScreen(uint32_t) {}
 // ---------------- Eye library ----------------
 static std::string g_emotion = "";
 static int g_blinkNow = 0, g_renders = 0, g_lookX = 0, g_lookY = 0;
-GrobotEyes::GrobotEyes(uint16_t, uint16_t) {}
-void GrobotEyes::setEmotion(MoodData) { g_emotion = "CUSTOM"; }
-void GrobotEyes::setEmotion(MoodData, MoodData) { g_emotion = "CUSTOM"; }
-void GrobotEyes::setEmotion(String name) { g_emotion = name.str(); }
+static int g_builds = 0;
+static std::string g_shape = "";
+static std::string shapeText(const MoodData &m) {
+    char b[80]; snprintf(b, sizeof b, "%g,%g,%g,%g,%g", m.topH, m.botH, m.tilt, m.pR, m.radius); return b;
+}
+// New eyes have no emotion and look straight ahead, as in the library.
+GrobotEyes::GrobotEyes(uint16_t, uint16_t) { g_builds++; g_emotion = ""; g_shape = ""; g_lookX = g_lookY = 0; }
+void GrobotEyes::setEmotion(MoodData m) { setEmotion(m, m); }
+void GrobotEyes::setEmotion(MoodData l, MoodData r) { g_emotion = "CUSTOM"; g_shape = shapeText(l) + " " + shapeText(r); }
+void GrobotEyes::setEmotion(String name) { g_emotion = name.str(); g_shape = ""; }
 void GrobotEyes::renderEmotions(TFT_eSprite &) { g_renders++; }
 void GrobotEyes::blink() {}
 void GrobotEyes::blinkNow() { g_blinkNow++; }
@@ -107,6 +114,8 @@ void GrobotEyes::lookAt(int x, int y) { g_lookX = x; g_lookY = y; }
 void GrobotEyes::moodSwitch(bool) { throw std::runtime_error("moodSwitch() must not be called"); }
 
 std::string desk::eyesEmotion() { return g_emotion; }
+std::string desk::eyesShape() { return g_shape; }
+int desk::eyesBuilds() { return g_builds; }
 int desk::eyesBlinkNow() { return g_blinkNow; }
 int desk::eyesRenders() { return g_renders; }
 int desk::eyesLookX() { return g_lookX; }

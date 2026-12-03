@@ -445,6 +445,307 @@ static void host_startup() {
                                                      "host_auto_bright:off", "OK"}), show(rep));
 }
 
+// ---- show: -------------------------------------------------------
+static const char *EYES_NORMAL = "0,0,0,30,45 0,0,0,30,45";
+static const char *CORNERS[] = {"-20,-14", "20,-14", "20,14", "-20,14"};   // clockwise from top left
+static std::string eyesAt() { return std::to_string(desk::eyesLookX()) + "," + std::to_string(desk::eyesLookY()); }
+static bool thinkingEyes() { return desk::eyesEmotion() == "CUSTOM" && desk::eyesShape() == EYES_NORMAL; }
+
+static void show_lines() {
+    desk::nvsSet("moodCycle", "0"); desk::nvsSet("mood", "SAD");
+    boot();
+    check("show? off at boot", get("show") == "show:           off", get("show"));
+    check("show:off with nothing shown answers only OK", exactly(send("show:off"), {"OK"}));
+    for (const char *f : CYCLE) {
+        Lines r = send(std::string("show:") + f);
+        check(std::string("show:") + f + " reports and shows it",
+              exactly(r, {std::string("host_face:") + f, "OK"}) && desk::eyesEmotion() == f, show(r));
+    }
+    Lines r = send("show:THINKING");
+    check("show:THINKING reports and shows the normal eyes", exactly(r, {"host_face:THINKING", "OK"}) && thinkingEyes(),
+          show(r) + " " + desk::eyesShape());
+    check("show? THINKING", get("show") == "show:           THINKING", get("show"));
+    check("show:excited in lower case", exactly(send("show:excited"), {"host_face:EXCITED", "OK"}));
+    check("show? EXCITED", get("show") == "show:           EXCITED");
+    for (const char *bad : {"SMILE", "CUSTOM", ""})
+        check(std::string("show:") + bad + " is refused",
+              exactly(send(std::string("show:") + bad), {std::string("ERR: unknown face '") + bad + "'"}));
+    check("a refused show: keeps the face shown", desk::eyesEmotion() == "EXCITED" && get("show") == "show:           EXCITED");
+    check("report during a show gives the face on screen", has(send("report"), "host_face:EXCITED"));
+    check("mood? during a show gives the saved mood", get("mood") == "mood:           SAD");
+    r = send("show:off");
+    check("after many show: in a row, show:off is back at the first face",
+          exactly(r, {"host_face:SAD", "OK"}) && desk::eyesEmotion() == "SAD", show(r));
+    check("show? off after show:off", get("show") == "show:           off");
+    check("a second show:off answers only OK", exactly(send("show:off"), {"OK"}));
+    r = send("mood:THINKING");
+    check("mood:THINKING is refused", exactly(r, {"ERR: unknown mood 'THINKING'"}) && desk::eyesEmotion() == "SAD", show(r));
+    check("help lists show", [] { for (auto &l : send("help")) if (l.text.find("  show ") == 0) return true; return false; }());
+    run(10000);
+    check("nothing is saved after 10 s", desk::nvsWrites() == 0, std::to_string(desk::nvsWrites()));
+}
+
+static void show_thinking() {
+    desk::nvsSet("moodCycle", "0");
+    boot();
+    run(1000);
+    send("look:7,-5");
+    size_t m = desk::mark();
+    send("show:THINKING");
+    uint32_t t0 = millis();
+    bool order = true; std::string seen;
+    for (int i = 0; i < 12; i++) {                     // three times round
+        for (uint32_t at : {20u, 1150u}) {             // just after the jump, just before the next
+            while (millis() - t0 < i * 1200u + at) step();
+            if (eyesAt() != CORNERS[i % 4]) order = false;
+        }
+        seen += eyesAt() + " ";
+    }
+    check("four corners, clockwise from top left, 1.2 s each, three rounds", order, seen);
+    check("one host_face for the whole time", only(since(m), "host_").size() == 1, show(since(m)));
+    check("look? keeps the direction underneath", get("look") == "look:           7,-5", get("look"));
+    send("show:off");
+    check("show:off brings the look direction back", eyesAt() == "7,-5", eyesAt());
+
+    // By time, not by frame: slow frames (90 ms) give the same corners.
+    send("show:THINKING"); t0 = millis();
+    bool slow = true;
+    for (int i = 0; i < 40; i++) {
+        step(90);
+        if (eyesAt() != CORNERS[((millis() - t0) / 1200) % 4]) slow = false;
+    }
+    check("slow frames don't slow the corners", slow);
+
+    // S7-20
+    send("show:EXCITED");
+    check("EXCITED stands where the eyes were before the wait", eyesAt() == "7,-5", eyesAt());
+    run(2500);
+    check("EXCITED stands still", eyesAt() == "7,-5", eyesAt());
+    send("show:THINKING");
+    check("THINKING after EXCITED starts top left", eyesAt() == CORNERS[0], eyesAt());
+    run(1250);
+    check("and goes on clockwise", eyesAt() == CORNERS[1], eyesAt());
+    send("show:off");
+    check("the look direction from before is back", eyesAt() == "7,-5", eyesAt());
+
+    // look: during a show is only stored
+    send("show:EXCITED");
+    check("look: during a show answers OK", exactly(send("look:1,2"), {"OK"}));
+    check("look: during a show doesn't move the eyes", eyesAt() == "7,-5", eyesAt());
+    check("look: doesn't end the show", get("show") == "show:           EXCITED");
+    send("bg_colour:102030");
+    check("still so after the eyes are rebuilt", eyesAt() == "7,-5", eyesAt());
+    send("show:off");
+    check("the stored look: is used after show:off", eyesAt() == "1,2", eyesAt());
+
+    // Paused: the square stops and goes on with the time that was left.
+    for (int how = 0; how < 3; how++) {
+        static const char *off[] = {"pause", "screen:off", "mode:MENU"}, *on[] = {"resume", "screen:on", "mode:FACE"};
+        send("show:THINKING");
+        run(1700);                                     // 0.5 s into the second corner
+        send(off[how]);
+        std::string at = eyesAt();
+        run(5000);
+        check(std::string(off[how]) + " stops the square", at == CORNERS[1] && eyesAt() == at, eyesAt());
+        send(on[how]);
+        run(600);
+        check(std::string(on[how]) + ": still the second corner", eyesAt() == CORNERS[1], eyesAt());
+        run(150);
+        check(std::string(on[how]) + ": then the third, on time", eyesAt() == CORNERS[2], eyesAt());
+        check(std::string(on[how]) + ": the face is still THINKING", thinkingEyes() && get("show") == "show:           THINKING");
+        send("show:off");
+    }
+    send("pause");
+    send("show:THINKING");
+    run(5000);
+    send("resume");
+    run(1000);
+    check("started while paused: the first corner after resume", eyesAt() == CORNERS[0], eyesAt());
+}
+
+static void show_back() {
+    desk::nvsSet("moodCycle", "0");
+    boot();
+    send("mood:HAPPY");
+    run(6000);
+    int writes = desk::nvsWrites();
+
+    send("show:THINKING");
+    check("back to a named face", exactly(send("show:off"), {"host_face:HAPPY", "OK"}) && desk::eyesEmotion() == "HAPPY");
+
+    send("face_l:0,10,0,30,45"); send("face_r:5,0,0,20,40"); send("look:-9,4");
+    std::string shape = desk::eyesShape();
+    send("show:THINKING"); run(3000); send("show:EXCITED"); run(500); send("show:THINKING"); run(3000);
+    Lines r = send("show:off");
+    check("back to a custom face, with its numbers", exactly(r, {"host_face:CUSTOM", "OK"}) &&
+          shape == "0,10,0,30,45 5,0,0,20,40" && desk::eyesShape() == shape, show(r) + " " + desk::eyesShape());
+    check("and its look direction", eyesAt() == "-9,4", eyesAt());
+
+    // The eyes are rebuilt: by a colour, and by a theme change (drawn when the menu closes).
+    send("show:THINKING"); run(1300);
+    int builds = desk::eyesBuilds();
+    send("eye_colour:00FF00");
+    check("a colour change rebuilds the eyes", desk::eyesBuilds() == builds + 1);
+    check("THINKING survives it, in the same corner", thinkingEyes() && eyesAt() == CORNERS[1], eyesAt());
+    size_t m = desk::mark();
+    desk::queueTouch(TOUCH_LONG_PRESS); step();
+    check("the menu opens over THINKING", get("mode") == "mode:           MENU");
+    send("theme:light");
+    builds = desk::eyesBuilds();
+    send("mode:FACE");
+    check("closing the menu rebuilds the eyes", desk::eyesBuilds() == builds + 1);
+    check("THINKING survives the menu and the theme change", thinkingEyes() && eyesAt() == CORNERS[1], eyesAt());
+    run(1200);
+    check("and the square goes on", eyesAt() == CORNERS[2], eyesAt());
+    check("the menu and the theme report no face", count(since(m), "host_face") == 0, show(since(m)));
+    send("show:off");
+    check("the custom face is back after the theme change", desk::eyesShape() == shape, desk::eyesShape());
+    check("the look direction is back after the theme change", eyesAt() == "-9,4", eyesAt());
+    send("mode:MENU"); send("mode:FACE");
+    check("without a show, the look direction survives the menu too", eyesAt() == "-9,4" &&
+          get("look") == "look:           -9,4", eyesAt());
+
+    // mood: and face*: end a show and win.
+    send("look:3,3");
+    send("show:THINKING"); run(1300);
+    r = send("mood:BAD");
+    check("a refused mood: leaves the show on", get("show") == "show:           THINKING" && thinkingEyes(), show(r));
+    r = send("mood:ANGRY");
+    check("mood: ends the show and wins", exactly(r, {"host_face:ANGRY", "OK"}) && desk::eyesEmotion() == "ANGRY" &&
+          get("show") == "show:           off", show(r));
+    check("mood: leaves the eyes looking as before the show", eyesAt() == "3,3", eyesAt());
+    check("show:off after that answers only OK", exactly(send("show:off"), {"OK"}) && desk::eyesEmotion() == "ANGRY");
+    for (const char *c : {"face:1,0,0,30,45", "face_l:2,0,0,30,45", "face_r:3,0,0,30,45"}) {
+        send("show:EXCITED");
+        r = send(c);
+        check(std::string(c) + " ends the show and wins", exactly(r, {"host_face:CUSTOM", "OK"}) &&
+              desk::eyesEmotion() == "CUSTOM" && get("show") == "show:           off", show(r));
+    }
+    check("the shape is the one sent", desk::eyesShape() == "2,0,0,30,45 3,0,0,30,45", desk::eyesShape());
+    send("show:EXCITED");
+    r = send("face:1,2");
+    check("a bad face: leaves the show on", get("show") == "show:           EXCITED", show(r));
+    run(10000);
+    check("only mood:, the colour and the theme were saved", desk::nvsWrites() > writes && desk::nvsGet("mood") == "ANGRY",
+          desk::nvsGet("mood"));
+    writes = desk::nvsWrites();
+    send("show:THINKING"); run(10000); send("show:off"); run(10000);
+    check("show: adds no save", desk::nvsWrites() == writes);
+}
+
+static void show_cycling() {
+    boot();                                            // cycling on, the default
+    run(6000);                                         // one cycled face
+    std::string face = desk::eyesEmotion(), look = eyesAt();
+    check("a cycled face is on", face == "HAPPY", face);
+    send("show:THINKING");
+    size_t m = desk::mark();
+    run(40000);
+    check("no cycled face during a show", count(since(m), "host_face") == 0, show(since(m)));
+    Lines r = send("show:off");
+    uint32_t t = millis();
+    check("back to the cycled face", exactly(r, {"host_face:" + face, "OK"}) && desk::eyesEmotion() == face, show(r));
+    check("back to its look direction", eyesAt() == look, eyesAt() + " not " + look);
+    m = desk::mark();
+    run(20000);
+    Lines f = only(since(m), "host_face:");
+    check("cycling goes on after 5-8 s, with the next face", !f.empty() && f[0].text == "host_face:ANGRY" &&
+          f[0].ms - t >= 5000 && f[0].ms - t <= 8010, show(f));
+    check("and keeps going", f.size() >= 2, show(f));
+
+    send("show:EXCITED");
+    run(20000);
+    send("mood:SAD");
+    m = desk::mark();
+    run(4900);
+    check("a mood: that ends a show isn't replaced for 5 s", count(since(m), "host_face") == 0, show(since(m)));
+    run(4000);
+    check("then cycling goes on", count(since(m), "host_face") == 1, show(since(m)));
+
+    send("mood_cycle:off"); send("mood:SAD"); send("show:THINKING");
+    check("mood_cycle:on during a show is stored and reported", exactly(send("mood_cycle:on"), {"host_cycle:on", "OK"}) &&
+          get("mood_cycle") == "mood_cycle:     on");
+    m = desk::mark();
+    run(20000);
+    check("it changes no face during the show", count(since(m), "host_face") == 0, show(since(m)));
+    send("show:off");
+    m = desk::mark();
+    run(8100);
+    check("it takes effect after show:off", count(since(m), "host_face") >= 1, show(since(m)));
+    run(6000);
+    check("the saved mood is still SAD", desk::nvsGet("mood") == "SAD", desk::nvsGet("mood"));
+}
+
+static void show_idle() {
+    desk::nvsSet("moodCycle", "0"); desk::nvsSet("mood", "HAPPY"); desk::nvsSet("idleAnim", "1");
+    boot();
+    run(16000);                                        // an idle face is on and the next is due
+    std::string face = desk::eyesEmotion();
+    check("an idle face is on", starts(face, "IDLE"), face);
+    send("show:THINKING");
+    size_t m = desk::mark();
+    run(40000);
+    check("no idle face during a show", count(since(m), "host_face") == 0, show(since(m)));
+    check("back to the idle face", exactly(send("show:off"), {"host_face:" + face, "OK"}));
+    uint32_t t = millis();
+    m = desk::mark();
+    run(16000);
+    Lines f = only(since(m), "host_face:");
+    check("the idle animation goes on after 5-15 s", !f.empty() && f[0].ms - t >= 5000 && f[0].ms - t <= 15020, show(f));
+    send("idle_anim:off"); send("mood:HAPPY"); send("show:THINKING"); send("idle_anim:on");
+    m = desk::mark();
+    run(20000);
+    check("idle_anim:on during a show waits", count(since(m), "host_face") == 0 &&
+          get("idle_anim") == "idle_anim:      on", show(since(m)));
+    send("show:off");
+    m = desk::mark();
+    run(16000);
+    check("and takes effect after show:off", count(since(m), "host_face") >= 1, show(since(m)));
+    send("pause"); send("show:EXCITED");
+    run(20000);                                        // an idle face would be overdue by now
+    send("show:off");
+    m = desk::mark();
+    send("resume");
+    run(4900);
+    check("a show while paused: the idle animation still waits 5 s after it", count(since(m), "host_face") == 0, show(since(m)));
+}
+
+// A reboot during a show: one process runs the show and reboots, and what it
+// saved is loaded into a fresh boot in this one.
+static void show_reboot() {
+    int fd[2];
+    if (pipe(fd) != 0) { check("pipe", false); return; }
+    fflush(stdout);
+    pid_t pid = fork();
+    if (pid == 0) {
+        desk::nvsSet("moodCycle", "0");
+        boot();
+        send("mood:SAD");
+        run(6000);
+        send("show:THINKING");
+        run(3000);
+        try { send("reboot"); } catch (const std::exception &) {}   // the stand-in throws on ESP.restart()
+        std::string all;
+        for (auto &kv : desk::nvsAll()) all += kv.first + "=" + kv.second + "\n";
+        if (write(fd[1], all.data(), all.size()) != (ssize_t)all.size()) _exit(3);
+        _exit(0);
+    }
+    close(fd[1]);
+    std::string all; char buf[256]; ssize_t n;
+    while ((n = read(fd[0], buf, sizeof buf)) > 0) all.append(buf, n);
+    close(fd[0]);
+    waitpid(pid, nullptr, 0);
+    size_t a = 0;
+    for (size_t e; (e = all.find('\n', a)) != std::string::npos; a = e + 1) {
+        std::string line = all.substr(a, e - a); size_t q = line.find('=');
+        desk::nvsSet(line.substr(0, q), line.substr(q + 1));
+    }
+    Lines b = boot();
+    check("after a reboot the report has the saved face", has(b, "host_face:SAD") && !has(b, "host_face:THINKING"), show(b));
+    check("and it is on screen", desk::eyesEmotion() == "SAD" && eyesAt() == "0,0", desk::eyesEmotion());
+    check("show? off after a reboot", get("show") == "show:           off");
+}
+
 // ---------------------------------------------------------------- driver
 struct Scenario { const char *name; std::function<void()> fn; };
 
@@ -456,6 +757,8 @@ int main(int argc, char **argv) {
         {"slider_throttle", slider_throttle}, {"moods", moods}, {"cycling", cycling},
         {"idle_anim", idle_anim}, {"brightness", brightness}, {"screen", screen},
         {"line_buffer", line_buffer}, {"host_startup", host_startup},
+        {"show_lines", show_lines}, {"show_thinking", show_thinking}, {"show_back", show_back},
+        {"show_cycling", show_cycling}, {"show_idle", show_idle}, {"show_reboot", show_reboot},
     };
     int pass = 0, fail = 0;
     for (auto &s : all) {

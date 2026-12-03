@@ -177,6 +177,17 @@ static void cmdSetMood(const String &val) {
     if (!isKnownMood(upper.c_str())) { Serial.printf("ERR: unknown mood '%s'\n", val.c_str()); return; }
     setMood(upper.c_str()); markDirty(); Serial.println("OK");   // setMood reports
 }
+// show: is temporary, so nothing here calls markDirty().
+static void cmdSetShow(const String &val) {
+    String upper = val; upper.toUpperCase();
+    if (upper == "OFF") { endTemporary(); Serial.println("OK"); return; }   // reports if a face was shown
+    if (!showTemporary(upper.c_str())) { Serial.printf("ERR: unknown face '%s'\n", val.c_str()); return; }
+    Serial.println("OK");
+}
+static void cmdGetShow() {
+    const char *face = temporaryFace();
+    Serial.printf("show:           %s\n", face[0] ? face : "off");
+}
 static void cmdSetBright(const String &val) {
     int v = val.toInt();
     if (v < 1 || v > 100) { Serial.println("ERR: 1-100"); return; }
@@ -412,6 +423,7 @@ static const Command commands[] = {
     {"face",         cmdSetFace,        cmdGetFace,        "topH,botH,tilt,pR,r — symmetric custom mood (floats)"},
     {"face_l",       cmdSetFaceL,       cmdGetFaceL,       "topH,botH,tilt,pR,r — left eye only"},
     {"face_r",       cmdSetFaceR,       cmdGetFaceR,       "topH,botH,tilt,pR,r — right eye only"},
+    {"show",         cmdSetShow,        cmdGetShow,        "<any mood>|THINKING|off temporary face, not saved (mood/face end it)"},
     {"mode",         cmdSetMode,        cmdGetMode,        "FACE|MENU (MENU refused while screen:off)"},
     {"vol",          cmdSetVol,         cmdGetVol,         "0-100 host volume, display only (host owns the mixer)"},
     {"mute",         cmdSetMute,        cmdGetMute,        "on|off host speaker mute, display only"},

@@ -83,7 +83,7 @@ Every dependency is pinned in `platformio.ini`; a fresh clone builds the same th
 src/
   main.cpp           Pure orchestration — print*, init*, service*
   Config.cpp         Dispatch-table UART parser, NVS load/save with debounce
-  FaceRenderer.cpp   Grobot wrapper, splash, mood/colour, pause/resume, idle cycling
+  FaceRenderer.cpp   Grobot wrapper, splash, mood/colour, pause/resume, idle cycling, show: and THINKING
   DisplayInit.cpp    TFT init, backlight PWM (LEDC channel 0), reattach helper
   UIManager.cpp      FACE/MENU modes, long-press transitions, idle timeout, stats tick
   MenuCallbacks.cpp  GUIslice Builder output — button/slider callbacks, icon swap, stats refresh
@@ -237,13 +237,15 @@ Boolean values accept any of: `on`/`off`, `true`/`false`, `yes`/`no`, `1`/`0` (c
 
 | Command | Form | Example | Notes |
 |---------|------|---------|-------|
-| `mood` | setter+getter | `mood:HAPPY` | NEUTRAL, HAPPY, ANGRY, SAD, EXCITED, ANNOYED, QUESTIONING, IDLE1-3. Saved; `mood?` returns the saved mood, not what cycling or the idle animation is showing |
+| `mood` | setter+getter | `mood:HAPPY` | NEUTRAL, HAPPY, ANGRY, SAD, EXCITED, ANNOYED, QUESTIONING, IDLE1-3. Saved; `mood?` returns the saved mood, not what cycling, the idle animation or `show:` is showing. `THINKING` is refused: only `show:` knows it |
 | `mood_cycle` | toggle | `mood_cycle:on` | Auto-cycle through moods every 5–8 s, in the order above |
 | `idle_anim` | toggle | `idle_anim:on` | Random IDLE1/2/3 every 5–15 s when `mood_cycle` is off; doesn't change the saved mood |
 | `theme` | setter+getter | `theme:dark` | `light` (white bg / black eyes) or `dark` (black bg / white eyes) |
 | `face` | setter+getter | `face:0,50,0,30,45` | Symmetric custom mood: topH,botH,tilt,pR,r |
 | `face_l` / `face_r` | setter+getter | `face_l:0,30,0,30,45` | Per-eye asymmetric override |
-| `look` | setter+getter | `look:30,-20` | Canvas offset (eye gaze direction) |
+| `look` | setter+getter | `look:30,-20` | Canvas offset (eye gaze direction). Kept when the eyes are rebuilt (menu, colours). During `show:` it is stored and used after `show:off` |
+| `show` | setter+getter | `show:THINKING` | Temporary face: any of the 10 moods, or `THINKING`. Not saved. Cycling and the idle animation wait. A second `show:` swaps the face. `mood`, `face`, `face_l` and `face_r` end it. `show?` gives the face or `off` |
+| `show:off` | — | `show:off` | Back to the face and look direction from before. Cycling waits a fresh 5–8 s, the idle animation 5–15 s |
 | `blink` | action | `blink` | Blink now |
 | `hud` | toggle | `hud:on` | FPS overlay (Grobot built-in) |
 | `eye_colour` / `bg_colour` | setters | `eye_colour:00FF00` | RGB565, 6 hex digits; aliases `eye_color` / `bg_color` |
@@ -268,6 +270,10 @@ Boolean values accept any of: `on`/`off`, `true`/`false`, `yes`/`no`, `1`/`0` (c
 | `mem` / `uptime` / `version` | actions | — | Diagnostics |
 | `ldr` / `light` / `lux` | actions | — | Light sensor readouts |
 | `reboot` / `reset` | actions | — | Soft reboot / NVS wipe + reboot |
+
+### The THINKING face
+
+The normal eyes jump between four corners, clockwise from top left, 1.2 s each. It is timed by the clock, not by frames, and stops while the face is paused (`pause`, the menu, `screen:off`). The numbers are the `THINKING_…` constants near the top of `src/FaceRenderer.cpp`; changing them needs a reflash.
 
 ### Examples
 
@@ -300,12 +306,12 @@ The host daemon (rsc-host) reads every line starting with `host_` and ignores th
 | Message | Sent when |
 |---|---|
 | `host_ready` | At the end of start-up, followed by a full report |
-| `host_face:MOOD` | The face shown changes: `mood:`, cycling, the idle animation, and in every report. One of the 10 mood names, or `CUSTOM` after `face` / `face_l` / `face_r` |
+| `host_face:MOOD` | The face shown changes: `mood:`, `show:`, `show:off`, cycling, the idle animation, and in every report. One of the 10 mood names, `CUSTOM` after `face` / `face_l` / `face_r`, or `THINKING` during `show:THINKING` |
 | `host_cycle:on\|off` | `mood_cycle:` is set, and in every report |
 | `host_bright:NN` | The brightness setting changes (`bright:` or the slider), and in every report. Not for auto-brightness's continuous changes |
 | `host_auto_bright:on\|off` | It changes (`auto_bright:`, the menu icon, or `bright:` / the slider turning it off), and in every report |
 
-**Host → screen.** `vol:NN` / `vol?`, `mute:on|off` / `mute?`, `mic_mute:on|off` / `mic_mute?`, `screen:on|off` / `screen?` and `report`, as in the command table. The screen tracks volume, mute and mic mute only to draw them; it never saves them.
+**Host → screen.** `vol:NN` / `vol?`, `mute:on|off` / `mute?`, `mic_mute:on|off` / `mic_mute?`, `screen:on|off` / `screen?`, `show:FACE` / `show:off` / `show?` and `report`, as in the command table. The screen tracks volume, mute and mic mute only to draw them; it never saves them.
 
 **No loops.** The screen never sends a `host_*` line in reply to `vol:`, `mute:` or `mic_mute:` (setting the slider from `vol:` is guarded, because GUIslice calls the slider callback on a programmatic move). The host never sends a command in reply to a report line.
 
@@ -349,7 +355,7 @@ Once committed under `.github/workflows/build.yml`, the shield will reflect the 
 
 ## Desk test
 
-`desk_test/run.sh` builds the firmware's own source with plain `g++` against small stand-ins for the hardware and libraries, then checks its serial behaviour scenario by scenario: the boot report, `vol`/`mute`/`mic_mute` never echoing, the slider throttle, moods and cycling, brightness and auto-brightness, `screen:off`/`on`, the line buffer and `report`. It needs only `g++` and doesn't touch the hardware. See [desk_test/README.md](desk_test/README.md). Drawing, touch and real UART timing still need the real screen.
+`desk_test/run.sh` builds the firmware's own source with plain `g++` against small stand-ins for the hardware and libraries, then checks its serial behaviour scenario by scenario: the boot report, `vol`/`mute`/`mic_mute` never echoing, the slider throttle, moods and cycling, brightness and auto-brightness, `screen:off`/`on`, the line buffer, `report`, and `show:` with the THINKING face. It needs only `g++` and doesn't touch the hardware. See [desk_test/README.md](desk_test/README.md). Drawing, touch and real UART timing still need the real screen.
 
 ---
 

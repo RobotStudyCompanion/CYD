@@ -21,7 +21,7 @@ It needs `g++` (C++17) and nothing else. The exit code is 0 only if every check 
   - GUIslice;
   - the touch handler, whose events the test queues.
 
-  They record what the firmware did: lines printed with their time, backlight duty, saved keys, the eyes' last emotion and `blinkNow()` calls, slider positions and button images.
+  They record what the firmware did: lines printed with their time, backlight duty, saved keys, the eyes' last emotion, numbers and look direction, `blinkNow()` calls, slider positions and button images.
 - **GUIslice's slider:** `gslc_ElemXSliderSetPos()` calls the slider callback synchronously when the position changes, as GUIslice's `XSlider.c` does. That is why the firmware needs its echo guards, and the test checks them.
 - **Element IDs:** `run.sh` copies the Builder's element enum out of `include/test_GSLC.h` into `build/`, so the IDs always match the firmware's.
 
@@ -41,10 +41,15 @@ Each scenario runs in its own forked process, so each one starts from a fresh bo
 | `screen` | `screen:off` dark with auto-brightness on, no faces, menu closed, `mode:MENU` refused, taps ignored; `screen:on`; a long press while dark turns the screen on without opening the menu |
 | `line_buffer` | A stray byte then 300 ms of silence doesn't garble `vol?`; a short pause or a stalled loop doesn't drop a line |
 | `host_startup` | The host's start-up sequence and `report` |
+| `show_lines` | `show:` with all 10 faces and THINKING, `show?`, `show:off`, refusals, `mood:THINKING` refused, nothing saved |
+| `show_thinking` | The four corners: order, times, slow frames, stopped by `pause`, `screen:off` and the menu; EXCITED stands still; `look:` waits for the end of the show |
+| `show_back` | Back to a named and a custom face with its look direction, also after the menu, a colour and a theme change; `mood:` and `face*:` end a show |
+| `show_cycling`, `show_idle` | No other face during a show; a fresh wait after it (5–8 s cycling, 5–15 s idle); `mood_cycle:` and `idle_anim:` take effect after it |
+| `show_reboot` | A reboot during a show comes back with the saved face |
 
 ## Showing that it bites
 
-Remove the volume slider's echo guard in `src/MenuCallbacks.cpp` (`if (!_settingVolume)` in front of `throttledSend(_volSend, v)`) and run it. Seven checks fail, among them the boot, `vol:` and "no audio request line" checks. Removing the 200 ms line timeout in `serviceConfig()` or the long-press wake in `serviceUI()` fails their checks too.
+Remove the volume slider's echo guard in `src/MenuCallbacks.cpp` (`if (!_settingVolume)` in front of `throttledSend(_volSend, v)`) and run it. Seven checks fail, among them the boot, `vol:` and "no audio request line" checks. Removing the 200 ms line timeout in `serviceConfig()` or the long-press wake in `serviceUI()` fails their checks too. So do, in `src/FaceRenderer.cpp`, letting cycling run during a show, not aiming the eyes again in `rebuildEyes()`, or changing `THINKING_CORNER_MS`. After tuning the THINKING numbers, update the corners and the 1.2 s in `show_thinking` and `show_back`.
 
 ## What it can't show
 
