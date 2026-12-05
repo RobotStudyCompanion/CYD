@@ -10,10 +10,22 @@ void serviceFaceRenderer();   // call every loop()
 void setEyeColour(uint16_t rgb565);
 void setBackgroundColour(uint16_t rgb565);
 void drawTouchMarker(int x, int y);
-void setMood(const char *moodName);
-void setLookAt(int16_t x, int16_t y);
+void setMood(const char *moodName);   // saves config.mood and shows it
+
+// The named faces, in cycling order.
+static constexpr int FACE_MOOD_COUNT = 10;
+extern const char *const FACE_MOODS[FACE_MOOD_COUNT];
+bool isKnownMood(const char *name);
+void reportFace();   // prints host_face:<the face on screen: a name, CUSTOM or THINKING>
+
+// show: puts a face on top of the current one. Nothing is saved, and cycling and
+// the idle animation wait. A FACE_MOODS name or THINKING, which only show: knows.
+bool showTemporary(const char *name);   // reports the face; false = unknown, nothing changes
+void endTemporary();                    // back to the face and look direction underneath
+const char *temporaryFace();            // the face shown this way, or "" if none
+void setLookAt(int16_t x, int16_t y);   // during a show: stored until it ends
 void getLookAt(int16_t &x, int16_t &y);
-void triggerBlink();
+void triggerBlink();   // blinks on the next frame
 void setHud(bool on);
 
 struct FaceShape { float topH, botH, tilt, pR, radius; };
